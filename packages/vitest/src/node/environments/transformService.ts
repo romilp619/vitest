@@ -254,8 +254,11 @@ export class ModuleTransformService {
     node: EnvironmentModuleNode,
   ): CachedModuleImports {
     const imports: CachedModuleImports = { urls: [], ids: {} }
-    node.importedModules.forEach(({ url, id }) => {
+    node.importedModules.forEach(({ url, id, file }) => {
       if (id == null) {
+        if (file && !isVirtualFile(file)) {
+          ;(imports.files ??= []).push(file)
+        }
         return
       }
       imports.urls.push(url)
@@ -439,7 +442,7 @@ export class ModuleTransformService {
     cachedModule: CachedInlineModuleMeta,
   ): Promise<EnvironmentModuleNode[] | undefined> {
     const safeModulePaths = getSafeModulePaths(environment)
-    const { urls, ids } = cachedModule.imports
+    const { urls, ids, files } = cachedModule.imports
     const importedModules = await Promise.all(
       urls.map(async (url) => {
         const id = Object.hasOwn(ids, url) ? ids[url] : urlToId(environment, url)
@@ -464,9 +467,23 @@ export class ModuleTransformService {
       }),
     )
     const resolved = importedModules.filter((moduleNode) => moduleNode != null)
-    if (resolved.length === importedModules.length) {
-      return resolved
+    if (resolved.length !== importedModules.length) {
+      return
     }
+    if (files) {
+      for (const file of files) {
+        // the inlined CSS is stale once an `@import` target is gone
+        if (!existsSync(file)) {
+          debugFs?.(
+            `${c.red('[stale]')} ${cachedModule.id} imports ${file}, which no longer exists`,
+          )
+          return
+        }
+        this.fsCache.watchFile(file)
+        resolved.push(environment.moduleGraph.createFileOnlyEntry(file))
+      }
+    }
+    return resolved
   }
 
   private async fetchAndProcess(

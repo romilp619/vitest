@@ -111,6 +111,50 @@ it('fails when "vitest related" is used with --changed or --since-last-run', asy
   )
 })
 
+it('runs a test when the changed file is CSS pulled in by @import', async () => {
+  const { root, editFile } = useTmpFS({
+    '.gitignore': 'node_modules\n',
+    'vitest.config.js': {
+      test: {
+        css: true,
+        fsModuleCache: true,
+        fsModuleCachePath: './node_modules/.vitest-fs-cache',
+      },
+    },
+    'src/c.css': '.c { color: green; }\n',
+    'src/b.css': "@import './c.css';\n.b { color: blue; }\n",
+    'src/a.css': "@import './b.css';\n.a { color: red; }\n",
+    'src/other.css': '.other { color: gray; }\n',
+    'a.test.js': `import './src/a.css'\nimport { test } from 'vitest'\ntest('a', () => {})`,
+    'b.test.js': `import './src/other.css'\nimport { test } from 'vitest'\ntest('b', () => {})`,
+  })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore' })
+
+  git('init')
+  git('config', 'user.name', 'vitest')
+  git('config', 'user.email', 'vitest@test')
+  git('config', 'commit.gpgsign', 'false')
+  git('add', '-A')
+  git('commit', '-m', 'base')
+
+  // populate fsModuleCache, then change only the file reached through `@import`
+  const cold = await runVitest({ root, fsModuleCache: true })
+  expect(cold.stderr).toBe('')
+  await cold.ctx?.close()
+  editFile('src/c.css', (content) => content.replace('green', 'orange'))
+
+  const { stderr, testTree } = await runVitest({ changed: true, root, fsModuleCache: true })
+
+  expect(stderr).toBe('')
+  expect(testTree()).toMatchInlineSnapshot(`
+    {
+      "a.test.js": {
+        "a": "passed",
+      },
+    }
+  `)
+})
+
 it('finds changed files with names that git quotes', async () => {
   const { root, editFile } = useTmpFS({
     'src/café/menu.js': 'export const menu = 1',
