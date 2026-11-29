@@ -420,6 +420,93 @@ function getNonIndexEntries(typedArray: TypedArray): Array<[string, unknown]> {
     .map((key) => [key, Reflect.get(typedArray, key)])
 }
 
+function sameValueZero(left: unknown, right: unknown): boolean {
+  return left === right || Object.is(left, right)
+}
+
+function isImmutableValue(value: unknown): value is { equals: (other: unknown) => boolean } {
+  if (!isObjectLiteral(value)) {
+    return false
+  }
+
+  return Boolean(
+    value[IS_KEYED_SENTINEL] ||
+    value[IS_SET_SENTINEL] ||
+    value[IS_LIST_SENTINEL] ||
+    value[IS_RECORD_SYMBOL],
+  )
+}
+
+function immutableValuesEqual(left: unknown, right: unknown): boolean {
+  if (isImmutableValue(left) && left.equals(right) === true) {
+    return true
+  }
+  if (isImmutableValue(right) && right.equals(left) === true) {
+    return true
+  }
+  return false
+}
+
+function setValuesMatch(left: unknown, right: unknown, customTesters: Array<Tester>): boolean {
+  if (sameValueZero(left, right) || immutableValuesEqual(left, right)) {
+    return true
+  }
+  return equals(left, right, customTesters) === true
+}
+
+// One element has to pair with one counterpart. A single asymmetric matcher
+// must not count for several values, and insertion order must not matter.
+function setValuesMatchOneToOne(
+  a: Iterable<unknown>,
+  b: Iterable<unknown>,
+  customTesters: Array<Tester>,
+): boolean {
+  const left = Array.from(a)
+  const right = Array.from(b)
+  const count = left.length
+  const matches: boolean[][] = Array.from({ length: count }, () =>
+    Array.from({ length: count }, () => false),
+  )
+
+  for (let leftIndex = 0; leftIndex < count; leftIndex++) {
+    for (let rightIndex = 0; rightIndex < count; rightIndex++) {
+      matches[leftIndex][rightIndex] = setValuesMatch(
+        left[leftIndex],
+        right[rightIndex],
+        customTesters,
+      )
+    }
+  }
+
+  const matchForRight = Array.from({ length: count }, () => -1)
+  const assign = (leftIndex: number, seen: boolean[]): boolean => {
+    for (let rightIndex = 0; rightIndex < count; rightIndex++) {
+      if (!matches[leftIndex][rightIndex] || seen[rightIndex]) {
+        continue
+      }
+      seen[rightIndex] = true
+      const previous = matchForRight[rightIndex]
+      if (previous === -1 || assign(previous, seen)) {
+        matchForRight[rightIndex] = leftIndex
+        return true
+      }
+    }
+    return false
+  }
+
+  for (let leftIndex = 0; leftIndex < count; leftIndex++) {
+    if (
+      !assign(
+        leftIndex,
+        Array.from({ length: count }, () => false),
+      )
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export function iterableEquality(
   a: any,
   b: any,
@@ -468,27 +555,19 @@ export function iterableEquality(
     if (a.size !== b.size) {
       return false
     } else if (isA('Set', a) || isImmutableUnorderedSet(a)) {
-      let allFound = true
-      for (const aValue of a) {
-        if (!b.has(aValue)) {
-          let has = false
-          for (const bValue of b) {
-            const isEqual = equals(aValue, bValue, filteredCustomTesters)
-            if (isEqual === true) {
-              has = true
-            }
-          }
-
-          if (has === false) {
-            allFound = false
-            break
-          }
+      let matchedByMembership = true
+      for (const value of a) {
+        if (!b.has(value)) {
+          matchedByMembership = false
+          break
         }
       }
+
+      const equal = matchedByMembership || setValuesMatchOneToOne(a, b, filteredCustomTesters)
       // Remove the first value from the stack of traversed values.
       aStack.pop()
       bStack.pop()
-      return allFound
+      return equal
     } else if (isA('Map', a) || isImmutableUnorderedKeyed(a)) {
       let allFound = true
       for (const aEntry of a) {
