@@ -269,6 +269,92 @@ describe('jest-expect', () => {
     })
   })
 
+  // https://github.com/vitest-dev/vitest/issues/12112
+  it('set equality pairs each value with one counterpart', () => {
+    expect(new Set(['foo', 'foobar'])).not.toEqual(
+      new Set([expect.stringContaining('foo'), expect.stringContaining('xxx')]),
+    )
+    expect(new Set([expect.stringContaining('foo'), expect.stringContaining('xxx')])).not.toEqual(
+      new Set(['foo', 'foobar']),
+    )
+
+    expect(new Set(['foo', 'foobar'])).not.toEqual(
+      new Set([expect.stringContaining('foo'), expect.stringContaining('barx')]),
+    )
+    expect(new Set(['foo', 'foobar'])).toEqual(
+      new Set([expect.stringContaining('foobar'), expect.stringContaining('foo')]),
+    )
+    expect(new Set([expect.stringContaining('foobar'), expect.stringContaining('foo')])).toEqual(
+      new Set(['foo', 'foobar']),
+    )
+
+    expect(new Set(['abc', 'ab', 'a'])).toEqual(
+      new Set([
+        expect.stringContaining('a'),
+        expect.stringContaining('ab'),
+        expect.stringContaining('abc'),
+      ]),
+    )
+    expect(
+      new Set([
+        expect.stringContaining('a'),
+        expect.stringContaining('ab'),
+        expect.stringContaining('abc'),
+      ]),
+    ).toEqual(new Set(['abc', 'ab', 'a']))
+
+    const nested = Array.from({ length: 8 }, (_, index) => 'a'.repeat(8 - index))
+    expect(new Set(nested)).toEqual(
+      new Set(nested.map((_, index) => expect.stringContaining('a'.repeat(index + 1)))),
+    )
+    expect(new Set(nested)).not.toEqual(
+      new Set([
+        ...nested.slice(1).map((value) => expect.stringContaining(value)),
+        expect.stringContaining('zzz'),
+      ]),
+    )
+
+    expect(new Set(['foo', 'bar'])).not.toEqual(new Set([expect.any(String), expect.any(Number)]))
+    expect(new Set(['foo', 1])).toEqual(new Set([expect.any(String), expect.any(Number)]))
+
+    expect(new Set([{ a: 1 }, { a: 1, b: 2 }])).not.toEqual(
+      new Set([expect.objectContaining({ a: 1 }), { c: 3 }]),
+    )
+    expect(new Set([expect.objectContaining({ a: 1 }), { c: 3 }])).not.toEqual(
+      new Set([{ a: 1 }, { a: 1, b: 2 }]),
+    )
+    expect(new Set([{ a: 1, b: 2 }, { a: 1 }])).toEqual(
+      new Set([expect.objectContaining({ a: 1 }), expect.objectContaining({ b: 2 })]),
+    )
+    expect(new Set([expect.objectContaining({ a: 1 }), expect.objectContaining({ b: 2 })])).toEqual(
+      new Set([{ a: 1, b: 2 }, { a: 1 }]),
+    )
+
+    expect(new Set([{ a: 1 }, { a: 1 }])).not.toEqual(new Set([{ a: 1 }, { a: 2 }]))
+    expect(new Set([{ a: 1 }, { a: 2 }])).not.toEqual(new Set([{ a: 1 }, { a: 1 }]))
+    expect(new Set([{ a: 1 }, { b: 2 }])).toEqual(new Set([{ b: 2 }, { a: 1 }]))
+
+    // An exact member must not consume the only value a matcher can pair with.
+    expect(new Set(['foo', expect.stringContaining('foo')])).toEqual(
+      new Set(['foo', expect.stringContaining('f')]),
+    )
+    expect(new Set(['foo', expect.stringContaining('f')])).toEqual(
+      new Set(['foo', expect.stringContaining('foo')]),
+    )
+
+    expect(new Set([new Set(['foo', 'foobar'])])).not.toEqual(
+      new Set([new Set([expect.stringContaining('foo'), expect.stringContaining('xxx')])]),
+    )
+
+    expect(new Set([{ x: 1 }, { x: 1, y: 2 }])).not.toMatchObject(new Set([{}, { z: 3 }]))
+    expect(new Set([{ x: 1 }, { y: 2 }])).toMatchObject(new Set([{}, { y: 2 }]))
+
+    expect(new Set([0])).toEqual(new Set([-0]))
+    expect(new Set([Number.NaN])).toEqual(new Set([Number.NaN]))
+    expect(new Set([0, 'foo'])).toEqual(new Set([-0, expect.stringContaining('foo')]))
+    expect(new Set([-0, expect.stringContaining('foo')])).toEqual(new Set([0, 'foo']))
+  })
+
   it('asymmetric matchers negate', () => {
     expect('bar').toEqual(expect.not.stringContaining('zoo'))
     expect('bar').toEqual(expect.not.stringMatching(/zoo/))
