@@ -269,6 +269,73 @@ describe('jest-expect', () => {
     })
   })
 
+  it('set equality pairs each element with a distinct counterpart', () => {
+    expect(new Set(['foo', 'foobar'])).not.toEqual(
+      new Set([expect.stringContaining('foo'), expect.stringContaining('xxx')]),
+    )
+    expect(new Set([expect.stringContaining('foo'), expect.stringContaining('xxx')])).not.toEqual(
+      new Set(['foo', 'foobar']),
+    )
+
+    expect(new Set(['abc', 'ab', 'a'])).toEqual(
+      new Set([
+        expect.stringContaining('a'),
+        expect.stringContaining('ab'),
+        expect.stringContaining('abc'),
+      ]),
+    )
+    expect(
+      new Set([
+        expect.stringContaining('a'),
+        expect.stringContaining('ab'),
+        expect.stringContaining('abc'),
+      ]),
+    ).toEqual(new Set(['abc', 'ab', 'a']))
+
+    expect(new Set(['abc', 'ab', 'a'])).not.toEqual(
+      new Set([
+        expect.stringContaining('a'),
+        expect.stringContaining('ab'),
+        expect.stringContaining('zzz'),
+      ]),
+    )
+    expect(
+      new Set([
+        expect.stringContaining('a'),
+        expect.stringContaining('ab'),
+        expect.stringContaining('zzz'),
+      ]),
+    ).not.toEqual(new Set(['abc', 'ab', 'a']))
+
+    expect(new Set([{ a: 1 }, { a: 1, b: 2 }])).not.toEqual(
+      new Set([expect.objectContaining({ a: 1 }), { c: 3 }]),
+    )
+    expect(new Set([expect.objectContaining({ a: 1 }), { c: 3 }])).not.toEqual(
+      new Set([{ a: 1 }, { a: 1, b: 2 }]),
+    )
+    expect(new Set([{ a: 1, b: 2 }, { a: 1 }])).toEqual(
+      new Set([expect.objectContaining({ a: 1 }), expect.objectContaining({ b: 2 })]),
+    )
+    expect(new Set([expect.objectContaining({ a: 1 }), expect.objectContaining({ b: 2 })])).toEqual(
+      new Set([{ a: 1, b: 2 }, { a: 1 }]),
+    )
+
+    expect(new Set([{ a: 1 }, { a: 1 }])).not.toEqual(new Set([{ a: 1 }, { a: 2 }]))
+    expect(new Set([{ a: 1 }, { a: 2 }])).not.toEqual(new Set([{ a: 1 }, { a: 1 }]))
+    expect(new Set([{ a: 1 }, { b: 2 }])).toEqual(new Set([{ b: 2 }, { a: 1 }]))
+
+    expect(new Set(['foo', expect.stringContaining('foo')])).toEqual(
+      new Set(['foo', expect.stringContaining('f')]),
+    )
+    expect(new Set(['foo', expect.stringContaining('f')])).toEqual(
+      new Set(['foo', expect.stringContaining('foo')]),
+    )
+
+    expect(new Set([0])).toEqual(new Set([-0]))
+    expect(new Set([0, 'foo'])).toEqual(new Set([-0, expect.stringContaining('foo')]))
+    expect(new Set([-0, expect.stringContaining('foo')])).toEqual(new Set([0, 'foo']))
+  })
+
   it('asymmetric matchers negate', () => {
     expect('bar').toEqual(expect.not.stringContaining('zoo'))
     expect('bar').toEqual(expect.not.stringMatching(/zoo/))
