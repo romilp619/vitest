@@ -420,6 +420,99 @@ function getNonIndexEntries(typedArray: TypedArray): Array<[string, unknown]> {
     .map((key) => [key, Reflect.get(typedArray, key)])
 }
 
+type SetLike = Iterable<unknown> & { has: (value: unknown) => boolean }
+
+// `equals` uses Object.is, which treats 0 and -0 as different. Sets do not.
+function sameValueZero(left: unknown, right: unknown): boolean {
+  return left === right || Object.is(left, right)
+}
+
+function setsEqual(a: SetLike, b: SetLike, customTesters: Array<Tester>): boolean {
+  const left = Array.from(a)
+  for (const value of left) {
+    if (!b.has(value)) {
+      return setValuesEqualOneToOne(left, Array.from(b), customTesters)
+    }
+  }
+  return true
+}
+
+// One asymmetric matcher can accept several values, so each value has to pair
+// with a distinct counterpart. Insertion order must not change the result.
+function setValuesEqualOneToOne(
+  left: ReadonlyArray<unknown>,
+  right: ReadonlyArray<unknown>,
+  customTesters: Array<Tester>,
+): boolean {
+  const count = left.length
+  if (right.length !== count) {
+    return false
+  }
+
+  const matches = Array.from({ length: count }, () =>
+    Array.from<boolean | undefined>({ length: count }),
+  )
+  const pairMatches = (leftIndex: number, rightIndex: number): boolean => {
+    const cached = matches[leftIndex][rightIndex]
+    if (cached !== undefined) {
+      return cached
+    }
+
+    const received = left[leftIndex]
+    const expected = right[rightIndex]
+    const equal = sameValueZero(received, expected) || equals(received, expected, customTesters)
+    matches[leftIndex][rightIndex] = equal
+    return equal
+  }
+
+  const matchOfRight = Array.from({ length: count }, () => -1)
+  const assign = (start: number): boolean => {
+    const seen = Array.from({ length: count }, () => false)
+    const frames: Array<{ leftIndex: number; nextRight: number; chosenRight: number }> = [
+      { leftIndex: start, nextRight: 0, chosenRight: -1 },
+    ]
+
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1]
+      let descended = false
+
+      for (let rightIndex = frame.nextRight; rightIndex < count; rightIndex++) {
+        frame.nextRight = rightIndex + 1
+        if (seen[rightIndex] || !pairMatches(frame.leftIndex, rightIndex)) {
+          continue
+        }
+
+        seen[rightIndex] = true
+        frame.chosenRight = rightIndex
+        const previous = matchOfRight[rightIndex]
+        if (previous === -1) {
+          for (let index = frames.length - 1; index >= 0; index--) {
+            matchOfRight[frames[index].chosenRight] = frames[index].leftIndex
+          }
+          return true
+        }
+
+        frames.push({ leftIndex: previous, nextRight: 0, chosenRight: -1 })
+        descended = true
+        break
+      }
+
+      if (!descended) {
+        frames.pop()
+      }
+    }
+
+    return false
+  }
+
+  for (let leftIndex = 0; leftIndex < count; leftIndex++) {
+    if (!assign(leftIndex)) {
+      return false
+    }
+  }
+  return true
+}
+
 export function iterableEquality(
   a: any,
   b: any,
@@ -468,27 +561,11 @@ export function iterableEquality(
     if (a.size !== b.size) {
       return false
     } else if (isA('Set', a) || isImmutableUnorderedSet(a)) {
-      let allFound = true
-      for (const aValue of a) {
-        if (!b.has(aValue)) {
-          let has = false
-          for (const bValue of b) {
-            const isEqual = equals(aValue, bValue, filteredCustomTesters)
-            if (isEqual === true) {
-              has = true
-            }
-          }
-
-          if (has === false) {
-            allFound = false
-            break
-          }
-        }
-      }
+      const equal = setsEqual(a, b, filteredCustomTesters)
       // Remove the first value from the stack of traversed values.
       aStack.pop()
       bStack.pop()
-      return allFound
+      return equal
     } else if (isA('Map', a) || isImmutableUnorderedKeyed(a)) {
       let allFound = true
       for (const aEntry of a) {
