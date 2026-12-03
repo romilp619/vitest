@@ -1,5 +1,6 @@
 import type { TestModule } from 'vitest/node'
-import { resolve } from 'pathe'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'pathe'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { createVitest } from 'vitest/node'
 import { runInlineTests, runVitest, useFS } from '#test-utils'
@@ -457,6 +458,107 @@ describe('files added with addWatchFile', () => {
     `)
   })
 })
+
+describe('CSS @import', () => {
+  const cachePath = './node_modules/.vitest-fs-cache'
+  const files = {
+    'vitest.config.js': {
+      test: {
+        css: true,
+        fsModuleCachePath: cachePath,
+      },
+    },
+    'src/c.css': '.c { color: green; }',
+    'src/b.css': "@import './c.css';\n.b { color: blue; }",
+    'src/a.css': "@import './b.css';\n.a { color: red; }",
+    'src/other.css': '.other { color: gray; }',
+    'a.test.js': testFile('a', `import './src/a.css'`),
+    'b.test.js': testFile('b', `import './src/other.css'`),
+  }
+
+  // the directly imported sheet is a real module; the `@import` targets are file-only
+  test.each([
+    ['imported from the test', 'src/a.css'],
+    ['pulled in by @import', 'src/b.css'],
+    ['pulled in by a nested @import', 'src/c.css'],
+  ])('a CSS file %s runs the test that reaches it', async (_, changed) => {
+    const { stderr, testTree } = await runInlineTests(files, {
+      fsModuleCache: false,
+      related: [changed],
+    })
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "a.test.js": {
+          "a": "passed",
+        },
+      }
+    `)
+  })
+
+  test('an unrelated CSS file does not run the test that imports another sheet', async () => {
+    const { stderr, testTree } = await runInlineTests(files, {
+      fsModuleCache: false,
+      related: ['src/other.css'],
+    })
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "b.test.js": {
+          "b": "passed",
+        },
+      }
+    `)
+  })
+
+  test('a CSS file pulled in by @import is followed from the fs module cache', async () => {
+    const cold = await runInlineTests(files, { fsModuleCache: true })
+    expect(cold.stderr).toBe('')
+    await cold.ctx?.close()
+
+    const cacheDir = join(cold.root, cachePath)
+    const importedCss = cachedModulesWatching(cacheDir, 'src/b.css')
+    expect(importedCss.length).toBeGreaterThan(0)
+    const timestamps = importedCss.map((file) => statSync(file).mtimeMs)
+
+    for (const changed of ['src/b.css', 'src/c.css']) {
+      const { stderr, testTree } = await runVitest({
+        root: cold.root,
+        fsModuleCache: true,
+        related: [changed],
+      })
+      expect(stderr).toBe('')
+      expect(testTree()).toEqual({
+        'a.test.js': { a: 'passed' },
+      })
+    }
+
+    // a hit keeps the cached CSS module; rewriting it would hide a dropped `@import`
+    expect(importedCss.map((file) => statSync(file).mtimeMs)).toEqual(timestamps)
+  })
+})
+
+// cache entries whose metadata records `file`, so a later run can be checked for a rewrite
+function cachedModulesWatching(cacheDir: string, file: string): string[] {
+  const marker = '\n//# vitestCache='
+  const sourceMap = '\n//# vitestSourceMap='
+  return readdirSync(cacheDir)
+    .filter((entry) => entry[0] !== '_' && entry !== 'CACHEDIR.TAG')
+    .map((entry) => join(cacheDir, entry))
+    .filter((entry) => {
+      const content = readFileSync(entry, 'utf8')
+      const mapIndex = content.lastIndexOf(sourceMap)
+      const code = mapIndex === -1 ? content : content.slice(0, mapIndex)
+      const index = code.lastIndexOf(marker)
+      if (index === -1) {
+        return false
+      }
+      const meta = Buffer.from(code.slice(index + marker.length), 'base64').toString('utf8')
+      return meta.includes(file)
+    })
+}
 
 test('imports are followed for modules served from the fs module cache', async () => {
   const cold = await runInlineTests({
