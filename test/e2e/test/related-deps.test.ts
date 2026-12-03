@@ -458,6 +458,95 @@ describe('files added with addWatchFile', () => {
   })
 })
 
+describe('css @import', () => {
+  const cssFiles = {
+    'src/a.css': `@import './b.css';\n.a { color: red }`,
+    'src/b.css': `@import './c.css';\n.b { color: blue }`,
+    'src/c.css': `.c { color: green }`,
+    'src/other.js': 'export {}',
+    'a.test.js': testFile('a', `import './src/a.css'`),
+    'b.test.js': testFile('b', `import './src/other.js'`),
+  }
+
+  test.each([
+    ['imported from the test', 'src/a.css'],
+    ['pulled in by @import', 'src/b.css'],
+    ['pulled in by a nested @import', 'src/c.css'],
+  ])('a change to a css file %s runs the test that imports it', async (_, changed) => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        ...cssFiles,
+        'vitest.config.js': { test: { css: true, fsModuleCache: false } },
+      },
+      { related: [changed], fsModuleCache: false },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "a.test.js": {
+          "a": "passed",
+        },
+      }
+    `)
+  })
+
+  test('an unrelated change does not run the test that imports css', async () => {
+    const { stderr, testTree } = await runInlineTests(
+      {
+        ...cssFiles,
+        'vitest.config.js': { test: { css: true, fsModuleCache: false } },
+      },
+      { related: ['src/other.js'], fsModuleCache: false },
+    )
+
+    expect(stderr).toBe('')
+    expect(testTree()).toMatchInlineSnapshot(`
+      {
+        "b.test.js": {
+          "b": "passed",
+        },
+      }
+    `)
+  })
+
+  test.each(['src/b.css', 'src/c.css'])(
+    'a change to %s is followed for modules served from the fs module cache',
+    async (changed) => {
+      const cold = await runInlineTests(
+        {
+          ...cssFiles,
+          'vitest.config.js': {
+            test: {
+              css: true,
+              fsModuleCache: true,
+              fsModuleCachePath: './node_modules/.vitest-fs-cache',
+            },
+          },
+        },
+        { fsModuleCache: true },
+      )
+      expect(cold.stderr).toBe('')
+      await cold.ctx?.close()
+
+      const { stderr, testTree } = await runVitest({
+        root: cold.root,
+        related: [changed],
+        fsModuleCache: true,
+      })
+
+      expect(stderr).toBe('')
+      expect(testTree()).toMatchInlineSnapshot(`
+        {
+          "a.test.js": {
+            "a": "passed",
+          },
+        }
+      `)
+    },
+  )
+})
+
 test('imports are followed for modules served from the fs module cache', async () => {
   const cold = await runInlineTests({
     'vitest.config.js': {

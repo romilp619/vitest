@@ -257,8 +257,12 @@ export class ModuleTransformService {
     node: EnvironmentModuleNode,
   ): CachedModuleImports {
     const imports: CachedModuleImports = { urls: [], ids: {} }
-    node.importedModules.forEach(({ url, id }) => {
+    const files: string[] = []
+    node.importedModules.forEach(({ url, id, file }) => {
       if (id == null) {
+        if (file) {
+          files.push(file)
+        }
         return
       }
       imports.urls.push(url)
@@ -266,6 +270,9 @@ export class ModuleTransformService {
         imports.ids[url] = id
       }
     })
+    if (files.length) {
+      imports.files = files
+    }
     return imports
   }
 
@@ -444,7 +451,7 @@ export class ModuleTransformService {
     cachedModule: CachedInlineModuleMeta,
   ): Promise<EnvironmentModuleNode[] | undefined> {
     const safeModulePaths = getSafeModulePaths(environment)
-    const { urls, ids } = cachedModule.imports
+    const { urls, ids, files } = cachedModule.imports
     const importedModules = await Promise.all(
       urls.map(async (url) => {
         const id = Object.hasOwn(ids, url) ? ids[url] : urlToId(environment, url)
@@ -469,9 +476,19 @@ export class ModuleTransformService {
       }),
     )
     const resolved = importedModules.filter((moduleNode) => moduleNode != null)
-    if (resolved.length === importedModules.length) {
-      return resolved
+    if (resolved.length !== importedModules.length) {
+      return
     }
+    // a deleted watched file means the cached transform is stale
+    for (const file of files ?? []) {
+      if (!existsSync(file)) {
+        debugFs?.(`${c.red('[stale]')} ${cachedModule.id} watches ${file}, which no longer exists`)
+        return
+      }
+      this.fsCache.watchFile(file)
+      resolved.push(environment.moduleGraph.createFileOnlyEntry(file))
+    }
+    return resolved
   }
 
   private async fetchAndProcess(
